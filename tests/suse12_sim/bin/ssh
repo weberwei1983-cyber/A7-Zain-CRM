@@ -1,0 +1,68 @@
+#!/bin/bash
+# =============================================================================
+#  模拟 ssh —— 把"远端"命令在本地一个假根目录（MOCK_ROOT）里执行
+#  目的：在没有真实数据库服务器的情况下，端到端跑通 export_wsr.sh
+# =============================================================================
+set -uo pipefail
+
+MOCK_ROOT="${MOCK_ROOT-}"
+MOCK_BIN="${MOCK_BIN:-$(cd "$(dirname "$0")" && pwd)}"
+
+# ---- 解析参数：跳过 -o/-p 等选项，取目标主机和命令串 ----
+opts=(); pos=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|-p|-i|-l|-F) opts+=("$1" "$2"); shift 2 ;;
+        -*)             opts+=("$1"); shift ;;
+        *)              pos+=("$1"); shift ;;
+    esac
+done
+
+[ ${#pos[@]} -eq 0 ] && exit 0
+dest="${pos[0]}"
+cmd=""
+if [ ${#pos[@]} -gt 1 ]; then
+    cmd="${pos[1]}"
+    i=2
+    while [ $i -lt ${#pos[@]} ]; do cmd="$cmd ${pos[$i]}"; i=$((i+1)); done
+fi
+
+# 目标主机不匹配则失败（模拟连错机器）
+if [ -n "${MOCK_EXPECT_HOST:-}" ]; then
+    case "$dest" in
+        *"${MOCK_EXPECT_HOST}") : ;;
+        *) echo "ssh: connect to host ${dest#*@} port 22: Connection refused" >&2; exit 255 ;;
+    esac
+fi
+
+[ -z "$cmd" ] && exit 0
+
+# 模拟 ssh 互信不通
+if [ "${MOCK_SSH_DOWN:-0}" = "1" ]; then
+    echo "Permission denied (publickey,password)." >&2
+    exit 255
+fi
+
+# ---- 剥掉 bash -lc '...' 包装（脚本用登录 shell 探测 PATH）----
+inner="$cmd"
+case "$inner" in
+    "bash -lc "*)
+        inner="${inner#bash -lc }"
+        # 去掉最外层单引号，并还原 '\'' -> '
+        inner="${inner#\'}"
+        inner="${inner%\'}"
+        inner="${inner//\'\\\'\'/\'}"
+        ;;
+esac
+
+# ---- 把 /home/omm 映射到假根目录 ----
+inner="${inner//\/home\/omm/$MOCK_ROOT/home/omm}"
+
+# 让"远端"能找到模拟的 zsql 等命令（非登录 shell 也要能跑）
+if [ "${MOCK_NO_ZSQL:-0}" = "1" ]; then
+    export PATH="${PATH//$MOCK_BIN:/}"      # 模拟目标机 PATH 里没有 zsql
+else
+    export PATH="$MOCK_BIN:$PATH"
+fi
+
+exec bash -c "$inner"

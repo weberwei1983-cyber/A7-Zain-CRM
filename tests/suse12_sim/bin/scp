@@ -1,0 +1,41 @@
+#!/bin/bash
+# =============================================================================
+#  模拟 scp —— 把 omm@host:/home/omm/... 的源路径映射到假根目录后本地拷贝
+# =============================================================================
+set -uo pipefail
+
+MOCK_ROOT="${MOCK_ROOT-}"
+
+src=""; dst=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|-P|-i|-l|-F) shift 2 ;;
+        -*)             shift ;;
+        *)  if [ -z "$src" ]; then src="$1"; else dst="$1"; fi; shift ;;
+    esac
+done
+
+[ -z "$src" ] || [ -z "$dst" ] && { echo "scp: 参数不足" >&2; exit 1; }
+
+if [ "${MOCK_SSH_DOWN:-0}" = "1" ]; then
+    echo "ssh: connect to host: Connection refused" >&2
+    exit 1
+fi
+
+# omm@1.2.3.4:/home/omm/export_wsr/x.html -> 假根目录下的真实路径
+p="${src#*:}"
+case "$p" in
+    /home/omm/*) p="${p//\/home\/omm/$MOCK_ROOT/home/omm}" ;;
+esac
+
+if [ ! -f "$p" ]; then
+    echo "scp: $src: No such file or directory" >&2
+    exit 1
+fi
+
+if [ "${MOCK_SCP_TRUNC:-0}" = "1" ]; then
+    head -c 100 "$p" > "$dst"          # 模拟回传截断
+else
+    cp -f "$p" "$dst"
+fi
+exit $?
