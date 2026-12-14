@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-#  diag_reverse_order_#4.sh — CBS 4 号反向工单（停复机）失败只读诊断导出
+#  diag_reverse_order_4.sh — CBS 4 号反向工单（停复机）失败只读诊断导出
 #
 #  用途
 #    按《4号反向工单失败排查手册》第 2/3 节，对 IBS_COM.COM_REVERSE_ORDER_*
@@ -9,17 +9,17 @@
 #
 #  部署
 #    执行机：pr-k8s01（10.11.139.85），用户 bservice，与 5 个 DB 节点 omm 免密
-#    路径  ：/home/bservice/scripts/diag_reverse_order_#4.sh   chmod 755
+#    路径  ：/home/bservice/scripts/diag_reverse_order_4.sh   chmod 755
 #    同目录：smtp_send_mail.sh（发信依赖，纯 bash + /dev/tcp）
 #
 #  用法
-#    ./diag_reverse_order_#4.sh                 默认：执行 + 打包 + 发信
-#    ./diag_reverse_order_#4.sh --probe-only   只做连接/登录/表可用性预检，不导出
-#    ./diag_reverse_order_#4.sh --no-mail       只执行 + 打包，不发信
-#    ./diag_reverse_order_#4.sh --dry-run       只生成 SQL 到 ./dryrun_sql，不连库
-#    ./diag_reverse_order_#4.sh --biz-type 4    业务类型（默认 4）
-#    ./diag_reverse_order_#4.sh --keep 5        产物保留份数（默认 5）
-#    ./diag_reverse_order_#4.sh -h
+#    ./diag_reverse_order_4.sh                 默认：执行 + 打包 + 发信
+#    ./diag_reverse_order_4.sh --probe-only   只做连接/登录/表可用性预检，不导出
+#    ./diag_reverse_order_4.sh --no-mail       只执行 + 打包，不发信
+#    ./diag_reverse_order_4.sh --dry-run       只生成 SQL 到 ./dryrun_sql，不连库
+#    ./diag_reverse_order_4.sh --biz-type 4    业务类型（默认 4）
+#    ./diag_reverse_order_4.sh --keep 5        产物保留份数（默认 5）
+#    ./diag_reverse_order_4.sh -h
 #
 #  可覆盖环境变量
 #    COM_HOST=10.11.139.111   csa 侧：CSA_HOST=10.11.139.114

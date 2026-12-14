@@ -85,7 +85,7 @@
 | `verify_mail_retry.sh` | `generateWSRReport.sh` 发信重试逻辑自检（假 SMTP 桩，7 个场景） |
 | `check_GaussDB_longsql.sh` | 长 SQL 会话诊断（`DV_SESSIONS` LEFT JOIN `DV_SQLS`，60s 命中 / 120 WARN / 300 CRIT，`-schema` 选实例） |
 | `diag_dump_log.sh` | dump 日志诊断（定位转储过程卡点与异常堆栈） |
-| `diag_reverse_order_#4.sh` | 冲正订单（Reverse Order）链路专项诊断（问题单 #4） |
+| `diag_reverse_order_4.sh` | 冲正订单（Reverse Order）链路专项诊断（问题单 #4） |
 
 ### scripts-extra/
 
