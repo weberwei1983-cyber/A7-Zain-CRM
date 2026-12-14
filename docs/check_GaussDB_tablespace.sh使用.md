@@ -82,7 +82,7 @@ TSM 依次尝试 `ADM_TABLESPACES(TABLESPACE_ID)` → `DV_TABLESPACES(ID)` → `
 ./check_GaussDB_tablespace.sh --only com,his      # 只跑指定库
 ./check_GaussDB_tablespace.sh --out /tmp/ts       # 指定产物目录
 ./check_GaussDB_tablespace.sh --unit page         # 强制单位
-./check_GaussDB_tablespace.sh --db "com|10.11.139.111" --db "plt|10.11.139.118"
+./check_GaussDB_tablespace.sh --db "com|10.11.139.112" --db "plt|10.11.139.118"   # 默认已是 b 节点，回 a 用 .111
 ./check_GaussDB_tablespace.sh --list              # 列出检查项
 ./check_GaussDB_tablespace.sh -n                  # 试运行
 ```

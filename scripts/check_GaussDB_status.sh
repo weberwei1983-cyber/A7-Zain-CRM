@@ -142,8 +142,12 @@ ONLY=""
 CHECK_LIGHT="A1 B1 B2 C1 D1 D2 F1 F2 F3 F4 F5 G3 G4 G6 H3 L1"
 CHECK_DEEP="C2 C3 D3 D4 E1 E3 F6 G2 G5 H1 H2 H4 I1 I2 I3 I4 I5 J1 J4 K1 K2 K3 K4 K5 K6 K7"
 
-# 默认巡检目标：别名|IP（与 generateWSRReport.sh 的 5 个实例保持一致）
-DEFAULT_TARGETS="csa|10.11.139.114;com|10.11.139.111;his|10.11.139.123;plt|10.11.139.118;smc|10.11.139.120"
+# 默认巡检目标：别名|IP（5 个实例，与 generateWSRReport.sh 保持一致）
+# ★ 2026-12-13 起默认改指【b 节点】（当前主库所在节点；原为 a 节点）：
+#     csa .115 (csa-b) / com .112 (com-b) / his .124 (his-b) / smc .121 (smc-b)
+#     plt .118 本就是 plt-b，未变
+#   要临时回到 a 节点：--db "csa|10.11.139.114" 逐个别名覆盖，或 GS_DB_TARGETS 整体覆盖
+DEFAULT_TARGETS="csa|10.11.139.115;com|10.11.139.112;his|10.11.139.124;plt|10.11.139.118;smc|10.11.139.121"
 
 MKLOG=0
 RUN_LOG=""

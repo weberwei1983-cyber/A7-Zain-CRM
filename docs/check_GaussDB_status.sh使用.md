@@ -79,7 +79,7 @@ E2 / J2 / J3 需要绑定变量（SQL_ID、快照号、时间区间），不放�
 ./check_GaussDB_status.sh --deep             # 追加重查询
 ./check_GaussDB_status.sh --only com,his     # 只跑指定库
 ./check_GaussDB_status.sh --out /tmp/status  # 指定产物目录
-./check_GaussDB_status.sh --db "com|10.11.139.111" --db "plt|10.11.139.118"   # 指定目标（可重复）
+./check_GaussDB_status.sh --db "com|10.11.139.112" --db "plt|10.11.139.118"   # 指定目标（可重复；默认已是 b 节点，回 a 用 .111）
 ./check_GaussDB_status.sh --list             # 列出检查项
 ./check_GaussDB_status.sh -n                 # 试运行，只打印命令
 ```

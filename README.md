@@ -10,8 +10,8 @@
 
 ```
 .
-├── scripts/            # 主体脚本（24 个）
-├── scripts-extra/      # 附属工具（2 个，按需使用）
+├── scripts/            # 主体脚本（28 个）
+├── scripts-extra/      # 附属工具（3 个，按需使用）
 ├── docs/               # 使用说明（Markdown，与脚本一一对应或补充说明）
 └── tests/
     └── suse12_sim/     # 模拟环境测试夹具（mock ssh/scp/zsql）
@@ -47,12 +47,13 @@
 | `func_check_ldaps.sh` | LDAPS 三层递进检测能力（TCP / TLS 握手 / Bind），供上层调用 |
 | `check_email_server.sh` | 到现场 SMTP 服务器的连通性与可达性检查 |
 | `generateInventoryStatus.sh` | Client Inventory 接口可用性巡检（状态机驱动） |
+| `check_3rdservice.sh` | 第三方服务（Redis / Sentinel 等）可用性巡检，逐实例探测并生成 HTML |
 
 ### 报告与日志类
 
 | 脚本 | 用途 |
 |---|---|
-| `generateWSRReport.sh` | A7 ZAIN CRM 多库 WSR 日报（导出 → 打包 → 邮件，含发信重试） |
+| `generateWSRReport.sh` | A7 ZAIN CRM 多库 WSR 日报（导出 → 打包 → 邮件，含发信重试）；`-t` 选时间窗口、`-schema` 只导指定实例 |
 | `generateServerCheck.sh` | 生产节点磁盘巡检日报（巡检 → HTML → 邮件） |
 | `generatePRk8sLog.sh` | CSAPP PR 环境 K8s 错误日志采集与分析（日报 / 按需） |
 | `collect_k8s_ibs_err.sh` | K8s 应用错误日志采集（原始采集，供分析流水线使用） |
@@ -82,6 +83,9 @@
 | `diag_ssh_trust.sh` | `omm` 互信链路诊断（只读，不修改配置） |
 | `diag_zengine_cpu.sh` | Zengine 进程 CPU 占用诊断 |
 | `verify_mail_retry.sh` | `generateWSRReport.sh` 发信重试逻辑自检（假 SMTP 桩，7 个场景） |
+| `check_GaussDB_longsql.sh` | 长 SQL 会话诊断（`DV_SESSIONS` LEFT JOIN `DV_SQLS`，60s 命中 / 120 WARN / 300 CRIT，`-schema` 选实例） |
+| `diag_dump_log.sh` | dump 日志诊断（定位转储过程卡点与异常堆栈） |
+| `diag_reverse_order_#4.sh` | 冲正订单（Reverse Order）链路专项诊断（问题单 #4） |
 
 ### scripts-extra/
 
@@ -89,6 +93,7 @@
 |---|---|
 | `check_GaussDB_ha_all_nodes.sh` | 全节点 HA 状态核查（比主巡检更细） |
 | `export_sys_catalog.sh` | SYS 字典导出（表/列元数据，供结构比对与 GDPR 类清查） |
+| `analysisAuth_grabData.sh` | 授权数据抓取与分析（按授权口径取数、比对、出结论） |
 
 ## 文档索引（docs/）
 
@@ -104,6 +109,9 @@
 | `generateWSRReport.sh使用.md` | WSR 日报流水线与发信重试 |
 | `smtp_send_mail使用.md` | 发信工具参数与退回码 |
 | `reset_os_pwd_expiry_说明.md` | 密码有效期批量重置 |
+| `check_GaussDB_longsql.sh使用.md` | 长 SQL 会话诊断：阈值、`-schema` 用法与报告判读 |
+| `diag_dump_log.sh使用.md` | dump 日志诊断方法 |
+| `analysisAuth_grabData使用说明.md` | 授权数据抓取分析用法 |
 | `check_GaussDB_ha_all_nodes.md` | 全节点 HA 核查 |
 | `FAQ_OS_User_Password_Expires_zh.md` / `_en.md` | OS 口令过期问题 FAQ（中/英） |
 

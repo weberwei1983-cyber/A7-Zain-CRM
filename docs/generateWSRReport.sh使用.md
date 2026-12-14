@@ -2,6 +2,7 @@
 
 A7 ZAIN CRM 的 **WSR + DDL 日报编排脚本**：在 5 个 GaussDB 节点上批量导出前一天（00:00~24:00）的
 WSR 报告与各实例的建表 DDL → 打包成 zip → 生成 HTML 正文 → 通过内网 SMTP 群发。
+默认全量 5 个节点；需要时用 `-schema` 只导其中任意一个或几个（见 5.1）。
 
 它本身不做导出，只做**编排 + 汇总 + 投递**；单库导出分别由 `export_wsr.sh`、`export_ddl.sh` 完成。
 
@@ -32,7 +33,9 @@ WSR 报告与各实例的建表 DDL → 打包成 zip → 生成 HTML 正文 →
          （各库本机 zsql / as SYSDBA 生成 wsr 与 DDL，再 scp 回 .85）
 ```
 
-导出的 5 个库（脚本内 `DB_LIST`，每行三个字段 `<WSR标识> <IP> <DDL别名>`）：
+> 上图是默认全量（5 个库）。`-schema` 只把 ②③ 两段收窄到选中实例，剩下的建目录、汇总、正文、打包、发信步骤不变。
+
+导出的 5 个库（脚本内 `DB_LIST`，每行三个字段 `<WSR标识> <IP> <DDL别名>`；可用 `-schema` 收窄到其中任意一个或几个，见 5.1）：
 
 | WSR 标识 | 实例 IP | DDL 别名 | 说明 |
 |---|---|---|---|
@@ -119,7 +122,8 @@ cd /home/bservice/scripts
 
 | 参数 | 作用 | 备注 |
 |---|---|---|
-| 无参数 | 导出「昨天」00:00~24:00 并发信 | 日常用法 |
+| 无参数 | 导出「昨天」00:00~24:00 并**全部实例**发信 | 日常用法，cron 就用它 |
+| `-schema a,b` | **只导指定实例**（逗号分隔，可一个或多个） | 不传 = 全部 5 个；名字拼错直接报错退出，详见 5.1 |
 | `-d yyyyMMdd` | 指定数据日期 | 补跑历史用，如 `-d 20261110` |
 | `-n` / `--dry-run` | 试运行 | 会建目录、生成正文，**不导出/不打包/不发信** |
 | `-m` / `--no-mail` | 只导出 + 打包 | 不发信 |
@@ -131,6 +135,50 @@ cd /home/bservice/scripts
 | `--no-tablespace` | 不做表空间巡检 | 表空间脚本没部署时用 |
 | `--deep` | 巡检追加重查询（段排行/统计信息/Flowable） | **只手工用**，日报 cron 不要带 |
 | `-h` / `--help` | 帮助 | 直接打印脚本头注释 |
+
+### 5.1 `-schema`：只导部分实例
+
+日常 cron 不加参数，导全部 5 个实例。只想看某几个库（例如只跟 com、smc）时用 `-schema`：
+
+```bash
+./generateWSRReport.sh -schema com               # 只导 1 个
+./generateWSRReport.sh -schema csa,com           # 导 2 个
+./generateWSRReport.sh -schema 'csa; com ,his'   # 分隔符混用也行
+./generateWSRReport.sh -schema all               # 显式全量，等同不传
+./generateWSRReport.sh -schema com -n            # 先干跑确认筛对了再真跑
+```
+
+解析规则（刻意做宽松，少一类"格式不对就退出"的手滑）：
+
+| 项 | 行为 |
+|---|---|
+| 可用取值 | `csa` / `com` / `his` / `plt` / `smc`（即 `DB_LIST` 第 1 列）；`all` 或 `*` = 全部 |
+| 分隔符 | 逗号 `,`、分号 `;`、空格都认 |
+| 大小写 | 不敏感（`CSA` 等同 `csa`），前后空白自动忽略 |
+| 重复项 | 自动去重 |
+| 拼错（如 `csa1`） | **直接报错退出，退出码 2**，列出现有可选实例名；不静默跳过 |
+| 输出顺序 | 永远按 `DB_LIST` 声明顺序 `csa→com→his→plt→smc`，不跟随输入顺序，多次运行可逐行对比 |
+
+**生效范围是全链路，不只是 WSR**——因为后面每一段都是遍历 `DB_LIST`（或由它派生的
+`ALIAS_ARR`），筛选一次，五段自动跟着收窄：
+
+| 环节 | 是否收窄 |
+|---|---|
+| `wsr/` 下的 WSR 报告 | ✅ 只导选中实例 |
+| `ddl/` 下的 DDL 子目录 | ✅ 只导选中实例 |
+| `db_status/` 实例巡检 | ✅ 传给巡检脚本的 `GS_DB_TARGETS` 只含选中实例 |
+| `db_tablespace_status/` 表空间巡检 | ✅ 同上 |
+| `status.tsv` 的 `[WSR]`/`[DDL]`/`[STATUS]`/`[TABLESPACE]` 段 | ✅ 行数 = 选中数 |
+| 邮件表格行 / `共 N 个` / 附件说明「N 份 WSR 报告」 | ✅ 按实际数量生成 |
+
+**刻意没有改变的行为**（知道这几点就不会踩）：
+
+| 项 | 说明 |
+|---|---|
+| 邮件标题 | 仍是 `A7 ZAIN CRM WSR <DDATE>`，不带"子集"标记。收件人靠正文「导出范围：N 个实例」和表格行数分辨；需要显式标注时临时覆盖 `EMAIL_TITLE="..."` |
+| 任务目录 / 附件名 | 仍是 `A7_Zain_CRM_WSR_Report_<日期>00`，**不含实例名**。所以同一天用不同 `-schema` 重跑会命中同名目录并被**清空重建**；子集结果要留档，先 `cp -r` 备份或加 `--keep-old` |
+| DDL 别名 | 仍取 `DB_LIST` 第 3 列（`plt`→`platform`、`his`→`auto`）。`-schema` 只按第 1 列筛选，**不改别名、不走自动发现** |
+| 历史目录清理 | 仍按 `KEEP_DAYS` 清理所有任务目录，与 `-schema` 无关 |
 
 ---
 
@@ -259,7 +307,7 @@ RECP_TO="a@inspur.com;b@inspur.com" ./generateWSRReport.sh -m
 ├── cron.log                                                 # crontab 里重定向的输出
 ├── A7_Zain_CRM_WSR_Report_2026111100/                       # TASKDIR == LOCAL_DIR（保留 KEEP_DAYS=3 天）
 │   ├── wsr/                                                 # ← WSR 报告（export_wsr.sh 产出）
-│   │   ├── wsr_csa_2026111100_2026111200.html               # 5 份，每份 4~6 MB
+│   │   ├── wsr_csa_2026111100_2026111200.html               # 默认 5 份（-schema 时只出现选中实例），每份 4~6 MB
 │   │   ├── wsr_com_2026111100_2026111200.html
 │   │   ├── wsr_his_2026111100_2026111200.html
 │   │   ├── wsr_plt_2026111100_2026111200.html
@@ -333,14 +381,14 @@ plt    10.11.139.118   platform   8   4        655360  /home/bservice/email/A7_.
 
 | # | 步骤 | 失败会怎样 |
 |---|---|---|
-| 1 | 参数解析（`-d` 会校验日期真实性） | 直接退出，退出码 2 |
+| 1 | 参数解析（`-d` 校验日期真实性；`-schema` 校验实例名并收窄 `DB_LIST`） | 日期非法 / 实例名不存在 → 退出码 2 |
 | 2 | `flock` 单实例锁 | 已有实例在跑 → 立即退出，不抢日志 |
 | 3 | 归档上一轮日志 + 清空同名任务目录 | 归档失败不阻塞；路径不匹配则跳过清空 |
 | 4 | 建 `LOCAL_DIR` / `wsr` / `ddl` / `log` / `TASKDIR` | 不可写 → 退出 2 |
 | 5 | 前置检查（三个辅助脚本、zip 是否可用） | 缺 `export_wsr.sh` / `export_ddl.sh` → 退出 2；无 zip 自动降级 tar.gz |
-| 6 | 循环 5 个库调用 `export_wsr.sh`（输出 `wsr/`） | **单库失败不中断**，继续下一个 |
+| 6 | 循环所选实例（默认 5 个，`-schema` 可收窄）调用 `export_wsr.sh`（输出 `wsr/`） | **单库失败不中断**，继续下一个 |
 | 7 | 从日志里抠每库的快照区间与覆盖时间 | 抠不到显示 `-`，不影响 |
-| 8 | 循环 5 个库调用 `export_ddl.sh`（输出 `ddl/<库>/`） | **单库失败不中断**；已产出的 schema 保留 |
+| 8 | 循环所选实例调用 `export_ddl.sh`（输出 `ddl/<库>/`） | **单库失败不中断**；已产出的 schema 保留 |
 | 9 | 统计 DDL 产物（schema 数 / 体积） | 统计不到记 0，不影响 |
 | 10 | 写 `status.tsv`（WSR 段 + DDL 段） | 失败只告警 |
 | 11 | 生成 HTML 正文 | 失败 → 退出 2 |
@@ -581,6 +629,8 @@ journalctl -u wsr-report.service -n 50
 | `crontab -l` 报 `You (bservice) are not allowed to use this program (crontab)` | `/etc/cron.allow` 存在但没列 bservice，或 `/etc/cron.deny` 点了名 | 见第十二节；root 加白名单，或改用 `su - bservice -c`，或换 systemd timer |
 | cron 触发了但 5 个库全 `Permission denied (publickey)` | 任务跑在 root 名下，用了 `/root/.ssh` | 必须 `su - bservice -c '...'` 降权执行 |
 | 5 个库全 `rc=1`，日志里 `ssh 互信不通` | bservice → omm 没建免密，或密钥建在了 root 下 | 用 `bservice` 重跑 `trust_bservice_to_nodes.sh` |
+| `[FAIL] -schema 指定的实例不存在：'csa1'（可选：csa/com/his/plt/smc；all=全部）` | 实例名拼错——`-schema` 只认 `DB_LIST` 第 1 列，不是 IP、也不是 DDL 别名 | 按报错里给的可选值改；要全部就别带 `-schema`，或写 `-schema all` |
+| 邮件里只有一两个实例，怀疑漏导 | 本次执行带了 `-schema`，启动横幅会打印「实例范围：指定 N 个（csa,com）」 | 查日志首部即可区分「只导了子集」与「真的漏导」 |
 | `GS-00332 ... uds connection ... errno:111` | 该节点是备机，或实例没起 | 换主机；备机不能生成 WSR |
 | `目标机找不到 zsql` | omm 的登录 shell PATH 里没有 | `ZSQL_BIN=/opt/gaussdb/app/bin/zsql` 再跑 |
 | `区间内快照不足（起 SNAP x，止 SNAP y）` | 时间范围太窄，或当天快照被清理 | 放宽区间，或 `--snap` 指定快照号 |
@@ -636,6 +686,7 @@ WSR 导出（6）→ DDL 导出（6b）→ 【巡检采集（6c）】→ status.
 
 父脚本把 `DB_LIST` 拼成 `别名|IP;别名|IP` 通过环境变量 `GS_DB_TARGETS` 传下去，
 并显式指定 `--out ${LOCAL_DIR}/status`、`--date ${DDATE}`，因此产物目录与日期和日报完全对齐。
+用了 `-schema` 时，拼进去的只有选中实例——**不会出现「邮件里 2 个实例、巡检却采了 5 个」**。
 
 ```
 GS_DB_TARGETS='csa|10.11.139.114;com|10.11.139.111;...' \
@@ -679,6 +730,7 @@ STATUS_RC       1
 ### 15.7 耗时
 
 12 项 × 5 库 ≈ **10~30 秒**（每条 `zsql` 一次往返，单项独立超时 `QUERY_TIMEOUT=60s`）。
+`-schema` 只导部分实例时按实例数等比下降（2 个库约 4~12 秒）。
 `--deep` 会到几分钟量级，不要放进 cron。
 
 ---
@@ -736,6 +788,7 @@ TS_RC   1
 ### 16.6 耗时
 
 常驻 4 条 SQL（表空间列表 + 数据文件 + ID 映射 + 段字节聚合）× 5 库 ≈ **5~15 秒**。
+`-schema` 收窄后按实例数等比下降。
 `--deep` 会增加 4 条 `ADM_SEGMENTS` 全库扫描 + 2 条数据文件聚合，视库大小到几十秒，不要放进 cron。
 
 ### 16.7 数据文件与表空间的关联

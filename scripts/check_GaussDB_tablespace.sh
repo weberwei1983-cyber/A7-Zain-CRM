@@ -128,7 +128,12 @@ ONLY=""
 CHECK_LIGHT="TS1 DF1 TSM TS0"
 CHECK_DEEP="TS3 TS4 TS5 TS6 DF3 DF4"
 
-DEFAULT_TARGETS="csa|10.11.139.114;com|10.11.139.111;his|10.11.139.123;plt|10.11.139.118;smc|10.11.139.120"
+# 默认巡检目标：别名|IP（5 个实例，与 check_GaussDB_status.sh 同一套）
+# ★ 2026-12-13 起默认改指【b 节点】（当前主库所在节点；原为 a 节点）：
+#     csa .115 (csa-b) / com .112 (com-b) / his .124 (his-b) / smc .121 (smc-b)
+#     plt .118 本就是 plt-b，未变
+#   要临时回到 a 节点：--db "csa|10.11.139.114" 逐个别名覆盖
+DEFAULT_TARGETS="csa|10.11.139.115;com|10.11.139.112;his|10.11.139.124;plt|10.11.139.118;smc|10.11.139.121"
 
 MKLOG=0
 RUN_LOG=""

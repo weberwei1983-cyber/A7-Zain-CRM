@@ -14,6 +14,11 @@
 #  用法
 #    ./generateWSRReport.sh                  # 导出「昨天」00~24 的 WSR 并发送邮件
 #    ./generateWSRReport.sh -d 20261110      # 指定日期（yyyyMMdd）
+#    ./generateWSRReport.sh -t 24            # 最近 24 小时（锚点=当前时刻，按整点对齐）：昨天 05:00 ~ 今天 05:00
+#    ./generateWSRReport.sh -t 6             # 最近 6 小时（可写 6h）：05:05 触发 = 昨天 23:00 ~ 今天 05:00
+#    ./generateWSRReport.sh -t 24 -n         # 配合 -n 先看窗口对不对
+#    ./generateWSRReport.sh -schema csa,com  # 只导指定实例（逗号分隔，可一个或多个）；不传=全部
+#    ./generateWSRReport.sh -schema com -n   # 配合 -n 先看筛出来的实例对不对
 #    ./generateWSRReport.sh -n               # 试运行：只打印将要执行的命令，不动真格
 #    ./generateWSRReport.sh -m               # 只导出 + 打包，不发邮件
 #    ./generateWSRReport.sh --no-prune       # 不清理历史目录（默认清理 3 天前的，由 config.env KEEP_DAYS 决定）
@@ -28,17 +33,17 @@
 #    ./generateWSRReport.sh -h               # 帮助
 #
 #  产出（都在 ${LOCAL_DIR} = ${EMAIL_BASE}/${TASKNAME} 下）
-#    wsr/wsr_<库>_<起>_<止>.html    5 份 WSR 报告（export_wsr.sh 产出）
+#    wsr/wsr_<库>_<起>_<止>.html    所选实例的 WSR 报告（不传 -schema 时 5 份；export_wsr.sh 产出）
 #    ddl/<库>/<SCHEMA> ...          各实例 DDL（export_ddl.sh 产出，每实例一个子目录）
 #    db_status/                     巡检产物（check_GaussDB_status.sh 产出），与 wsr/、ddl/ 同级
 #      db_status_<库>.tsv           单库明细（机读长表：库/检查项/对象/指标/数值/级别/建议）
-#      db_status_all.tsv            5 库合并明细
+#      db_status_all.tsv            所选实例合并明细（默认全部 5 个）
 #      db_status_<日期>.html        巡检报告（告警汇总 + 分实例明细）
 #      db_status_email.html         邮件正文用的巡检摘要片段（只含告警）
 #      summary.txt                  巡检计数（CRIT/WARN/UNKNOWN/STATUS_RC）
 #    db_tablespace_status/          表空间巡检产物（check_GaussDB_tablespace.sh 产出），与上面三个目录同级
 #      db_tablespace_status_<库>.tsv   单库表空间明细（含总/已用/剩余/使用率）
-#      db_tablespace_status_all.tsv    5 库合并明细
+#      db_tablespace_status_all.tsv    所选实例合并明细（默认全部 5 个）
 #      db_tablespace_status_<日期>.html  表空间报告（含单位判定依据）
 #      db_tablespace_status_email.html   邮件用的表空间片段
 #    email_body_<日期>.html         邮件正文（动态生成）
@@ -151,6 +156,15 @@ export SNAP_STARTTIME="${DDATE}00"
 export DDATE_NEXT="${DDATE_NEXT:-$(date -d "${DDATE:0:4}-${DDATE:4:2}-${DDATE:6:2} +1 day" +%Y%m%d)}"
 export SNAP_ENDTIME="${DDATE_NEXT}00"
 
+### 窗口的人类可读描述（-t 会改这两项，报告/邮件正文里不要硬编码「00:00~24:00」）
+export WINDOW_DESC="00:00 ~ 24:00"
+export WINDOW_EDGE="次日 00:00 为右边界"
+export HOURS_GIVEN=0
+export DDATE_GIVEN_BY_ARG=0
+### -t 的上限：7 天。防止手滑写成 -t 240 去导十天数据，把五个库一起拖慢。
+export HOURS_MAX="${HOURS_MAX:-168}"
+export HOURS="${HOURS:-24}"
+
 ### 邮件环境变量
 export EMAIL_SERVER_IP="${EMAIL_SERVER_IP:-10.11.200.212}"
 export EMAIL_SERVER_PORT="${EMAIL_SERVER_PORT:-25}"
@@ -190,6 +204,9 @@ DB_LIST=(
     "plt 10.11.139.118 platform"
     "smc 10.11.139.120 smc"
 )
+
+### 实例筛选：-schema 传进来的原始串（空 = 导全部）；解析后统一收敛到 DB_LIST
+SCHEMA_SEL=""
 
 ### 其它可调参数
 KEEP_DAYS="${KEEP_DAYS:-3}"   # 历史目录保留天数，超期自动清理（config.env / -p 可覆盖）
@@ -286,6 +303,7 @@ while [ $# -gt 0 ]; do
             date -d "${2:0:4}-${2:4:2}-${2:6:2}" +%Y%m%d >/dev/null 2>&1 \
                 || die "不是有效日期：$2"
             DDATE="$2"
+            DDATE_GIVEN_BY_ARG=1
             TASKNAME="A7_Zain_CRM_WSR_Report_${DDATE}00"
             LOCAL_DIR="${EMAIL_BASE}/${TASKNAME}"
             LOG_DIR="${LOCAL_DIR}/log"
@@ -304,6 +322,17 @@ while [ $# -gt 0 ]; do
             EMAIL_ATTACHMENT="${LOCAL_DIR}/${TASKNAME}.zip"
             EMAIL_LOGPATH="${LOG_DIR}"
             shift 2 ;;
+        -t|--hours)
+            [ $# -ge 2 ] || die "$1 需要小时数（如 24，或 24h）"
+            _h="$2"
+            case "$_h" in *[hH]) _h="${_h%[hH]}" ;; esac   # 允许 24h / 24H
+            case "$_h" in
+                ''|*[!0-9]*) die "小时数必须是正整数：'$2'（可写 24 或 24h）" ;;
+            esac
+            _h="$((10#$_h))"                               # 10# 防止 08/09 被当八进制
+            [ "$_h" -ge 1 ] && [ "$_h" -le "$HOURS_MAX" ] \
+                || die "小时数必须在 1~${HOURS_MAX} 之间：'$2'"
+            HOURS="$_h"; HOURS_GIVEN=1; shift 2 ;;
         -n|--dry-run) DRY_RUN=1; shift ;;
         -m|--no-mail) DO_MAIL=0; shift ;;
         -p|--prune-old)
@@ -329,13 +358,152 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || die "$1 需要一个数字参数（重试间隔秒数）"
             case "$2" in ''|*[!0-9]*) die "重试间隔必须是非负整数秒：'$2'" ;; esac
             MAIL_RETRY_INTERVAL="$2"; shift 2 ;;
+        -schema|--schema)
+            [ $# -ge 2 ] || die "$1 需要实例名（逗号分隔，如 csa,com；可选：csa/com/his/plt/smc，all=全部）"
+            SCHEMA_SEL="$2"; shift 2 ;;
         -h|--help) usage ;;
         *) die "未知参数：$1（用 -h 查看用法）" ;;
     esac
 done
 
+# ---------------------------------------------------------------------------
+# 2.0 实例筛选（-schema / --schema）
+# ---------------------------------------------------------------------------
+# 不传 -schema：DB_LIST 原样保留，导出全部实例（既有行为，cron 不受影响）。
+# 传 -schema：只保留指定实例。生效范围是**全链路**——因为 WSR/DDL/巡检/表空间都是
+#   for 循环遍历 DB_LIST（或由它派生的 ALIAS_ARR），过滤一次，后面五段自动只处理选中实例，
+#   邮件表格行数、status.tsv 段、巡检采集目标也一并收敛，不会出现「邮件写 2 个实例、
+#   巡检却采了 5 个」这种口子。
+#
+# 解析规则（故意做宽松，少一类"格式不对就退出"的手滑）：
+#   · 分隔符：逗号 / 分号 / 空格都认（-schema csa,com 与 -schema 'csa; com' 等价）
+#   · 大小写不敏感（CSA 等同 csa），前后空白自动忽略
+#   · 重复项自动去重
+#   · all 或 *：显式表示全部，等同不传
+#   · 名字写错（如 csa1）：直接报错退出，**不做静默忽略**
+#     —— 少导一个库却照常发信，收件人只会看到"少了台实例"，很难发现是拼错
+if [ -n "${SCHEMA_SEL:-}" ]; then
+    [ "${#DB_LIST[@]}" -gt 0 ] || die "DB_LIST 为空，无法按 -schema 筛选实例"
+
+    WANT_ALL=0; WANT_ARR=()
+    for _tok in $(printf '%s' "$SCHEMA_SEL" | tr ',;' '  '); do
+        _tok="$(printf '%s' "$_tok" | tr 'A-Z' 'a-z')"
+        [ -n "$_tok" ] || continue
+        case "$_tok" in
+            all|'*') WANT_ALL=1; continue ;;
+        esac
+        _dup=0
+        for _w in ${WANT_ARR[@]+"${WANT_ARR[@]}"}; do
+            [ "$_w" = "$_tok" ] && { _dup=1; break; }
+        done
+        [ "$_dup" = "1" ] || WANT_ARR+=("$_tok")
+    done
+
+    if [ "$WANT_ALL" = "0" ]; then
+        [ "${#WANT_ARR[@]}" -gt 0 ] \
+            || die "-schema 没有解析出实例名：'${SCHEMA_SEL}'（用法：-schema csa,com；all=全部）"
+
+        # 先全量校验名字，避免"过滤完才发现有拼错的"导致半截状态
+        _valid=""
+        for _item in "${DB_LIST[@]}"; do
+            _a=""; _b=""; _c=""
+            read -r _a _b _c <<< "$_item"
+            _valid="${_valid}${_valid:+/}${_a}"
+        done
+        for _w in "${WANT_ARR[@]}"; do
+            _hit=0
+            for _item in "${DB_LIST[@]}"; do
+                _a=""; _b=""; _c=""
+                read -r _a _b _c <<< "$_item"
+                [ "$_a" = "$_w" ] && { _hit=1; break; }
+            done
+            [ "$_hit" = "1" ] \
+                || die "-schema 指定的实例不存在：'${_w}'（可选：${_valid}；all=全部）"
+        done
+
+        # 按 DB_LIST 的声明顺序过滤，不跟随用户输入顺序：
+        # 邮件表格、status.tsv、日志的行序要跨次可对比，csa 永远在 com 前面
+        _new=()
+        for _item in "${DB_LIST[@]}"; do
+            _a=""; _b=""; _c=""
+            read -r _a _b _c <<< "$_item"
+            for _w in "${WANT_ARR[@]}"; do
+                [ "$_a" = "$_w" ] && { _new+=("$_item"); break; }
+            done
+        done
+        DB_LIST=("${_new[@]}")
+        unset _new
+    fi
+
+    if [ "$WANT_ALL" = "1" ]; then
+        SCOPE_DESC="全部 ${#DB_LIST[@]} 个（-schema all）"
+    else
+        _al=""
+        for _item in "${DB_LIST[@]}"; do
+            _a=""; _b=""; _c=""
+            read -r _a _b _c <<< "$_item"
+            _al="${_al}${_al:+,}${_a}"
+        done
+        SCOPE_DESC="指定 ${#DB_LIST[@]} 个（${_al}）"
+        unset _al
+    fi
+    unset WANT_ARR _tok _w _a _b _c _item _valid _hit _dup
+else
+    SCOPE_DESC="全部 ${#DB_LIST[@]} 个"
+fi
+
+# ---------------------------------------------------------------------------
+# 2.1 最近 N 小时窗口（-t / --hours）
+# ---------------------------------------------------------------------------
+# 默认窗口是「${DDATE} 00:00 ~ 次日 00:00」，即自然日。
+# 传 -t N 时改成「最近 N 小时」，锚点是**当前时刻**，两端按整点快照对齐（WSR 快照按小时切）：
+#   -t 24，05:05 触发  → 昨天 05:00 ~ 今天 05:00
+#   -t 24，23:30 触发  → 今天 23:00 ~ 昨天 23:00（跨日自动处理）
+#   -t 6，  05:05 触发  → 昨天 23:00 ~ 今天 05:00
+# 因为锚点是"现在"，改 cron 时间不用同步改参数；这与「把某个小时写死」的用法不同。
+# -t 与 -d 互斥：-d 是"指定某一天"，-t 是"从此刻往回推"，两个锚点放一起没有意义。
+#
+# 取整规则：右端 = 当前整点（floor），左端 = 右端 - N 小时。N 为整数小时，
+# 所以 floor(now) - N == floor(now - N)，直接对 now 做 -N hours 即可，不会差一分钟。
+# 右端必须落在整点：export_wsr.sh 的 check_time 只认 yyyyMMddhh（hh 00~23）。
+if [ "${HOURS_GIVEN:-0}" = "1" ]; then
+    [ "${DDATE_GIVEN_BY_ARG:-0}" = "1" ] \
+        && die "-t 与 -d 不能同时使用：-t 的锚点是当前时刻，-d 是指定日期，二者冲突"
+
+    SNAP_ENDTIME="$(date +%Y%m%d%H)"                       # 现在，向下取整到整点
+    SNAP_STARTTIME="$(date -d "-${HOURS} hours" +%Y%m%d%H)" # 右端 -N 小时
+    # DDATE = 窗口左端日期：邮件标题、status.tsv、下游基线比对都靠它，保持"数据日"语义不变。
+    # 例：-t 24 在 05:xx 跑，左端是昨天 05:00 → DDATE=昨天，与自然日口径的标题一致。
+    DDATE="${SNAP_STARTTIME:0:8}"
+    DDATE_NEXT="${SNAP_ENDTIME:0:8}"
+
+    # 任务目录用窗口左端命名：${SNAP_STARTTIME} 是 10 位数字，
+    # 与默认的 ..._${DDATE}00 同构（无 -t 时两者本来就相等），PRUNE_PATTERN 不需要动。
+    TASKNAME="A7_Zain_CRM_WSR_Report_${SNAP_STARTTIME}"
+    LOCAL_DIR="${EMAIL_BASE}/${TASKNAME}"
+    LOG_DIR="${LOCAL_DIR}/log"
+    WSR_LOG_FILE="${LOG_DIR}/${TASKNAME}.log"
+    WSR_DIR="${LOCAL_DIR}/wsr"
+    DDL_DIR="${LOCAL_DIR}/ddl"
+    STATUS_DIR="${LOCAL_DIR}/db_status"
+    TS_DIR="${LOCAL_DIR}/db_tablespace_status"
+    TASKDIR="${SCRIPT_PATH}/${TASKNAME}"
+    [ "${SCRIPT_PATH%/}" = "${EMAIL_BASE%/}" ] && TASKDIR="${LOCAL_DIR}"
+    EMAIL_TITLE="A7 ZAIN CRM WSR ${DDATE}"
+    EMAIL_CONTENT="${LOCAL_DIR}/email_body_${DDATE}.html"
+    EMAIL_ATTACHMENT="${LOCAL_DIR}/${TASKNAME}.zip"
+    EMAIL_LOGPATH="${LOG_DIR}"
+
+    # 人类可读描述（报告头/邮件正文用，别在别处再硬编码 00:00~24:00）
+    _sd="${SNAP_STARTTIME:4:2}-${SNAP_STARTTIME:6:2}"
+    _ed="${SNAP_ENDTIME:4:2}-${SNAP_ENDTIME:6:2}"
+    WINDOW_DESC="${_sd} ${SNAP_STARTTIME:8:2}:00 ~ ${_ed} ${SNAP_ENDTIME:8:2}:00，最近 ${HOURS} 小时"
+    WINDOW_EDGE="右端按整点快照对齐"
+fi
+
 export DDATE TASKNAME LOCAL_DIR LOG_DIR WSR_LOG_FILE TASKDIR
 export SNAP_STARTTIME SNAP_ENDTIME DDATE_NEXT
+export WINDOW_DESC WINDOW_EDGE
 export EMAIL_TITLE EMAIL_CONTENT EMAIL_ATTACHMENT EMAIL_LOGPATH
 
 # ---------------------------------------------------------------------------
@@ -400,7 +568,8 @@ MKLOG=1
 info "=========================================================="
 info " A7 ZAIN CRM WSR 日报"
 info " 执行主机   : $(hostname) ($(whoami))"
-info " 数据日期   : ${DDATE}（快照区间 ${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}，覆盖 00:00~24:00）"
+info " 数据日期   : ${DDATE}（快照区间 ${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}，覆盖 ${WINDOW_DESC}）"
+info " 实例范围   : ${SCOPE_DESC}"
 info " 任务名     : ${TASKNAME}"
 if [ "${TASKDIR%/}" = "${LOCAL_DIR%/}" ]; then
     info " 输出目录   : ${LOCAL_DIR}（任务目录与输出目录同一个）"
@@ -897,6 +1066,9 @@ else
     fi
 fi
 
+# 附件里实际有几份 WSR：DRY-RUN 没真导，按计划数量展示（否则正文写"0 份"变成误导）
+if [ "$DRY_RUN" = "1" ]; then WSR_ATTACH_CNT="${#DB_LIST[@]}"; else WSR_ATTACH_CNT="${OK_CNT}"; fi
+
 cat > "$EMAIL_CONTENT" <<EOF
 <!DOCTYPE html>
 <html><head><meta charset="UTF-8"></head>
@@ -917,8 +1089,8 @@ cat > "$EMAIL_CONTENT" <<EOF
   <tr><td style="padding:10px 24px 0 24px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;color:#555;">
       <tr>
-        <td style="padding:3px 0;">统计日期：<b style="color:#222">${DDATE}（00:00 ~ 24:00）</b></td>
-        <td style="padding:3px 0;">快照区间：<b style="color:#222">${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}</b>（次日 00:00 为右边界）</td>
+        <td style="padding:3px 0;">统计日期：<b style="color:#222">${DDATE}（${WINDOW_DESC}）</b></td>
+        <td style="padding:3px 0;">快照区间：<b style="color:#222">${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}</b>（${WINDOW_EDGE}）</td>
       </tr>
       <tr>
         <td style="padding:3px 0;">生成主机：<b style="color:#222">10.11.139.85 / $(hostname)</b></td>
@@ -947,7 +1119,7 @@ ${ROWS}    </table>
 ${STATUS_ROW}
 
   <tr><td style="padding:16px 24px 4px 24px;font-size:12px;color:#666;line-height:1.9;">
-    <div>· 附件 <b>$(basename "$EMAIL_ATTACHMENT")</b> 内含 <b>wsr/</b>（5 份 WSR 报告，.html 用浏览器打开）、<b>ddl/</b>（各实例 DDL，每实例一个子目录）、<b>db_status/</b> 与 <b>db_tablespace_status/</b>（巡检明细）。<b>日志目录未打入附件</b>，需要时登录执行机查看 <code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">${LOG_DIR}</code>。</div>
+    <div>· 附件 <b>$(basename "$EMAIL_ATTACHMENT")</b> 内含 <b>wsr/</b>（${WSR_ATTACH_CNT} 份 WSR 报告，.html 用浏览器打开）、<b>ddl/</b>（各实例 DDL，每实例一个子目录）、<b>db_status/</b> 与 <b>db_tablespace_status/</b>（巡检明细）。<b>日志目录未打入附件</b>，需要时登录执行机查看 <code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">${LOG_DIR}</code>。</div>
     <div>· 附件 <b>db_status/</b> 是巡检明细：<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">db_status_all.tsv</code> 为机读长表，<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">db_status_&lt;日期&gt;.html</code> 为完整巡检报告（含正常项）。</div>
     <div>· 附件 <b>db_tablespace_status/</b> 是表空间明细：<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">db_tablespace_status_all.tsv</code> 为机读长表，<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">db_tablespace_status_&lt;日期&gt;.html</code> 为完整报告（含 TOTAL_SIZE 单位判定依据）。</div>
     <div>· DDL 目录里 <code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">_summary.txt</code> 是汇总、<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">_objcount.txt</code> 是对象数量基线（可用来对账），<code style="background:#f3f4f6;padding:1px 5px;border-radius:3px;">_run.log</code> 是执行日志。</div>
@@ -1225,7 +1397,7 @@ fi
 T_ALL1=$(date +%s)
 hr
 info "=============== 任务结束 ==============="
-info " 数据日期 : ${DDATE}（${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}，覆盖 00:00~24:00）"
+info " 数据日期 : ${DDATE}（${SNAP_STARTTIME} ~ ${SNAP_ENDTIME}，覆盖 ${WINDOW_DESC}）"
 info " WSR 结果 : 成功 ${OK_CNT} / 失败 ${FAIL_CNT} / 共 ${#DB_LIST[@]}"
 [ -n "$FAIL_LIST" ] && info " WSR 失败 : ${FAIL_LIST}"
 if [ "$DO_DDL" = "1" ]; then
