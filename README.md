@@ -10,7 +10,7 @@
 
 ```
 .
-├── scripts/            # 主体脚本（28 个）
+├── scripts/            # 主体脚本（29 个）
 ├── scripts-extra/      # 附属工具（3 个，按需使用）
 ├── docs/               # 使用说明（Markdown，与脚本一一对应或补充说明）
 └── tests/
@@ -54,6 +54,7 @@
 | 脚本 | 用途 |
 |---|---|
 | `generateWSRReport.sh` | A7 ZAIN CRM 多库 WSR 日报（导出 → 打包 → 邮件，含发信重试）；`-t` 选时间窗口、`-schema` 只导指定实例 |
+| `generateCRMCapacity.sh` | A7 CSApp 系统容量评估日报（csa/com/smc 三库并行：用户/SIM/API TPS/订单/Shop/Offer → HTML 报告 + 邮件）；`--api-days` 控制 API 明细窗口（默认 3 天），`-r` 覆盖收件人 |
 | `generateServerCheck.sh` | 生产节点磁盘巡检日报（巡检 → HTML → 邮件） |
 | `generatePRk8sLog.sh` | CSAPP PR 环境 K8s 错误日志采集与分析（日报 / 按需） |
 | `collect_k8s_ibs_err.sh` | K8s 应用错误日志采集（原始采集，供分析流水线使用） |
@@ -107,6 +108,7 @@
 | `generateServerCheck.sh使用.md` | 巡检日报流水线 |
 | `generateInventoryStatus.sh使用.md` | Inventory 接口巡检 |
 | `generateWSRReport.sh使用.md` | WSR 日报流水线与发信重试 |
+| `generateCRMCapacity.sh使用.md` | 系统容量评估日报：窗口规则、参数、产物、SQL 编号与全文、crontab（每天 08:15） |
 | `smtp_send_mail使用.md` | 发信工具参数与退回码 |
 | `reset_os_pwd_expiry_说明.md` | 密码有效期批量重置 |
 | `check_GaussDB_longsql.sh使用.md` | 长 SQL 会话诊断：阈值、`-schema` 用法与报告判读 |
